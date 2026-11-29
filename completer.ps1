@@ -253,11 +253,12 @@ function Get-CompleterMainConfig {
 function Get-CompleterLoadLine {
     param([string]$File, [string]$Shell)
     $fwd = $File -replace '\\','/'
+    $esc = $fwd -replace "'", "'\''"   # POSIX-style escape for sh/nu/fish/xonsh lines
     switch ($Shell.ToLowerInvariant()) {
         { $_ -eq 'pwsh' -or $_ -eq 'powershell' } { return ". '$($File -replace "'", "''")'" }
-        { $_ -eq 'nu' -or $_ -eq 'nushell' }      { return "source '$($fwd -replace "'", "''")'" }
-        'xonsh' { return "execx(open('$($fwd -replace "'", "''")').read(), 'exec', __xonsh__.ctx)" }
-        default { return "source '$($fwd -replace "'", "''")'" }
+        { $_ -eq 'nu' -or $_ -eq 'nushell' }      { return "source '$esc'" }
+        'xonsh' { return "execx(open('$esc').read(), 'exec', __xonsh__.ctx)" }
+        default { return "source '$esc'" }
     }
 }
 

@@ -34,13 +34,13 @@ def completer-ext [shell: string] {
 }
 
 # Reject names that could traverse the completions dir or inject code when the
-# generated file is sourced. No '/', '\', '..', newline, or shell metachar.
+# generated file is sourced. Allowlist only: [A-Za-z0-9_.-], no '..' traversal.
+# Anything else could break out of the generated `alias <name> = <value>` line
+# that config.nu sources on the next launch.
 def completer-valid-name [name: string] {
     if ($name | is-empty) { return false }
+    if not ($name =~ '^[A-Za-z0-9_.-]+$') { return false }
     if ($name | str contains '..') { return false }
-    for bad in ['/' '\' ' ' ';' '|' '&' '$' '`' '<' '>' '(' ')' "\n"] {
-        if ($name | str contains $bad) { return false }
-    }
     true
 }
 
@@ -76,10 +76,16 @@ def completer-link [config: string, file: string, shell: string] {
     let marker = $"# >>> completer:($shell):($name) >>>"
     if ($content | str contains $marker) { return }
     completer-backup $config
+    # Escape for a double-quoted nu string so a quote/backslash in the path
+    # cannot break out of the literal written into the sourced config.
+    # Fixed text stays in plain (non-interpolated) strings: bare parens in a
+    # $"..." string would be parsed as interpolation and break the literal.
+    let esc = ($abs | str replace -a '\\' '\\\\' | str replace -a '"' '\\"')
+    let q = $"\"($esc)\""
     let load = match ($shell | str lowercase) {
-        'nu' | 'nushell' | 'fish' => $"source '($abs)'"
-        'xonsh' => $"execx(open('($abs)').read(), 'exec', __xonsh__.ctx)"
-        _ => $". '($abs)'"
+        'nu' | 'nushell' | 'fish' => ("source " + $q)
+        'xonsh' => ("execx(open(" + $q + ").read(), 'exec', __xonsh__.ctx)")
+        _ => (". " + $q)
     }
     let block = $"\n($marker)\n($load)\n# <<< completer:($shell):($name) <<<\n"
     $block | save --append $config
@@ -137,7 +143,10 @@ def completer-nu-script [program: string, captured: any] {
 def add-alias [name: string, value: string] {
     if not (completer-valid-name $name) { print $"invalid alias name: ($name)"; return }
     # Reject quotes/newlines that could break out of the generated alias line.
-    if ($value | str contains "'") or ($value | str contains '"') or ($value | str contains "\n") { print $"invalid alias value: ($value)"; return }
+    # The value is spliced into `alias <name> = <value>` as a nu expression,
+    # so reject anything that could parse as code (quotes, $, parens, ;, |, ...).
+    let bad = ['"' "'" '`' '$' '(' ')' ';' '|' '&' '{' '}' '[' ']' '<' '>' "\n"]
+    if ($bad | any {|c| $value | str contains $c }) { print $"invalid alias value: ($value)"; return }
     let file = ((completer-root) | path join "alias.nu")
     let line = $"alias ($name) = ($value)"
     if ($file | path exists) {

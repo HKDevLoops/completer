@@ -165,6 +165,12 @@ fn _completer_main_config shell
 end
 
 fn _completer_link config file shell
+    # Fail closed: a quote in the path could break out of the single-quoted
+    # literal written into the sourced config.
+    if printf '%s' "$file" | grep -q "'"
+        echo "  refusing to link: path contains a quote: $file"
+        return
+    end
     if test -f $config
         let base = $basename($file)
         let marker = "# >>> completer:$shell:$base >>>"
@@ -262,9 +268,52 @@ fn _completer_zoxide shell
     _completer_link $(_completer_main_config $shell) $out $shell
 end
 
+fn _completer_valid_value value
+    # The value is emitted as alias <name> = "<value>" into alias.ion, which is
+    # sourced at shell startup -> reject quotes, $, backslash, backtick, newline.
+    if test -z "$value"
+        echo 0
+        return
+    end
+    if test $(printf '%s\n' "$value" | wc -l) -ne 1
+        echo 0
+        return
+    end
+    printf '%s' "$value" | grep -qF '"'
+    if test $status -eq 0
+        echo 0
+        return
+    end
+    printf '%s' "$value" | grep -qF "'"
+    if test $status -eq 0
+        echo 0
+        return
+    end
+    printf '%s' "$value" | grep -qF '$'
+    if test $status -eq 0
+        echo 0
+        return
+    end
+    printf '%s' "$value" | grep -qF '\'
+    if test $status -eq 0
+        echo 0
+        return
+    end
+    printf '%s' "$value" | grep -qF '`'
+    if test $status -eq 0
+        echo 0
+        return
+    end
+    echo 1
+end
+
 fn _completer_alias_add name value
     if test $(_completer_valid_name $name) -eq 0
         echo "invalid alias name: $name"
+        return
+    end
+    if test $(_completer_valid_value "$value") -eq 0
+        echo "invalid alias value (quote/\$\`/backslash/newline not allowed): $value"
         return
     end
     alias $name = "$value"

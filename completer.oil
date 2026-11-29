@@ -121,11 +121,14 @@ _completer_link() {
     base=${file##*/}
     marker="# >>> completer:$shell:$base >>>"
     grep -qF -- "$marker" "$config" && return 0
+    # Escape single quotes so a quote in the path cannot break out of the
+    # single-quoted literal written into the sourced config.
+    local esc; esc=$(printf '%s' "$file" | sed "s/'/'\\\\''/g")
     case "$shell" in
-        nu|fish) load="source '$file'" ;;
-        xonsh) load="execx(open('$file').read(), 'exec', __xonsh__.ctx)" ;;
-        oil|osh|ysh) load="source '$file'" ;;
-        *) load=". '$file'" ;;
+        nu|fish) load="source '$esc'" ;;
+        xonsh) load="execx(open('$esc').read(), 'exec', __xonsh__.ctx)" ;;
+        oil|osh|ysh) load="source '$esc'" ;;
+        *) load=". '$esc'" ;;
     esac
     { printf '\n%s\n%s\n# <<< completer:%s:%s <<<\n' \
         "$marker" "$load" "$shell" "$base"; } >> "$config"
@@ -159,7 +162,7 @@ remove-alias() {
     _completer_valid_name "$name" || { printf 'invalid alias name: %s\n' "$name"; return 1; }
     local file; file="$(_completer_root)/alias.oil"
     [ -f "$file" ] || return 0
-    grep -vE "^[[:space:]]*alias[[:space:]]+$name=" "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+    grep -vF "alias $name=" "$file" > "$file.tmp" && mv "$file.tmp" "$file"
     unalias "$name" 2>/dev/null || true
     printf '  alias %s removed\n' "$name"
 }

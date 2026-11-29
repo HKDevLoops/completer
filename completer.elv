@@ -120,6 +120,9 @@ fn _completer-main-config {|shell|
 
 fn _completer-link {|config file shell|
     if (not ?(test -f $config)) { return }
+    # Fail closed: a quote in the path could break out of the single-quoted
+    # literal written into the sourced config.
+    if (str:contains $file "'") { echo '  refusing to link: path contains a quote: '$file; return }
     var base = (basename $file)
     var marker = '# >>> completer:'$shell':'$base' >>>'
     if ?(grep -qF -- $marker $config) { return }
@@ -210,8 +213,20 @@ fn _completer-zoxide {|shell|
     _completer-link (_completer-main-config $shell) $out $shell
 }
 
+fn _completer-valid-value {|value|
+    # Emitted as set edit:command-abbr['<name>'] = '<value>' into alias.elv,
+    # which is sourced at startup -> reject quote, backslash and newline.
+    var v = (echo $@value)
+    if (eq $v '') { put $false; return }
+    if (str:contains $v "'") { put $false; return }
+    if (str:contains $v '\') { put $false; return }
+    if (str:contains $v "\n") { put $false; return }
+    put $true
+}
+
 fn _completer-alias-add {|name @value|
     if (not (_completer-valid-name $name)) { echo 'invalid alias name: '$name; return }
+    if (not (_completer-valid-value $value)) { echo 'invalid alias value: '(echo $@value); return }
     var val = (echo $@value)
     var root = (_completer-root)
     var ignored = ?(mkdir -p $root)

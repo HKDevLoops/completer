@@ -27,17 +27,15 @@ _completer_ext() {
 }
 
 # Reject names that could traverse the completions dir or inject code when the
-# generated file is sourced. No '/', '\', '..', newline, or shell metachar.
+# generated file is sourced. Allowlist only: [A-Za-z0-9_.-], no '..' traversal.
 # POSIX sh has no local: use prefixed globals to avoid collisions.
+# A quote or '=' in a name could break out of the single-quoted alias literal
+# written to alias.sh, which is sourced on the next shell launch.
 _completer_valid_name() {
     _cvn_name=$1
-    [ -n "$_cvn_name" ] || return 1
-    case "$_cvn_name" in *..*) return 1 ;; esac
-    _cvn_nl='
-'
-    for _cvn_bad in / '\' ' ' ';' '|' '&' '$' '`' '<' '>' '(' ')' "$_cvn_nl"; do
-        case "$_cvn_name" in *"$_cvn_bad"*) return 1 ;; esac
-    done
+    case "$_cvn_name" in
+        ''|*[!A-Za-z0-9_.-]*|*'..'*) return 1 ;;
+    esac
     return 0
 }
 
@@ -99,10 +97,13 @@ _completer_link() {
     _cl_marker="# >>> completer:$_cl_shell:${_cl_file##*/} >>>"
     grep -qF -- "$_cl_marker" "$_cl_config" && return 0
     _completer_backup "$_cl_config"
+    # Escape single quotes so a quote in the path cannot break out of the
+    # single-quoted literal written into the sourced config.
+    _cl_esc=$(printf '%s' "$_cl_file" | sed "s/'/'\\\\''/g")
     case "$_cl_shell" in
-        nu|fish) _cl_load="source '$_cl_file'" ;;
-        xonsh) _cl_load="execx(open('$_cl_file').read(), 'exec', __xonsh__.ctx)" ;;
-        *) _cl_load=". '$_cl_file'" ;;
+        nu|fish) _cl_load="source '$_cl_esc'" ;;
+        xonsh) _cl_load="execx(open('$_cl_esc').read(), 'exec', __xonsh__.ctx)" ;;
+        *) _cl_load=". '$_cl_esc'" ;;
     esac
     printf '\n%s\n%s\n# <<< completer:%s:%s <<<\n' \
         "$_cl_marker" "$_cl_load" "$_cl_shell" "${_cl_file##*/}" >> "$_cl_config"
@@ -117,7 +118,7 @@ add_alias() {
     mkdir -p "$(dirname "$file")"
     [ -f "$file" ] || printf '# alias.sh - managed by completer\n' > "$file"
     _completer_backup "$file"
-    grep -vE "^[[:space:]]*alias[[:space:]]+$name=" "$file" > "$file.tmp" || :
+    grep -vF "alias $name=" "$file" > "$file.tmp" || :
     mv "$file.tmp" "$file"
     printf "alias %s='%s'\n" "$name" "$value" >> "$file"
     alias "$name=$value"
@@ -129,7 +130,7 @@ remove_alias() {
     if ! _completer_valid_name "$name"; then printf 'invalid alias name: %s\n' "$name"; return 1; fi
     file="$(_completer_root)/alias.sh"
     [ -f "$file" ] || return 0
-    grep -vE "^[[:space:]]*alias[[:space:]]+$name=" "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+    grep -vF "alias $name=" "$file" > "$file.tmp" && mv "$file.tmp" "$file"
     unalias "$name" 2>/dev/null || true
     printf '  alias %s removed\n' "$name"
 }

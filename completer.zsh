@@ -25,14 +25,15 @@ _completer_ext() {
 }
 
 # Reject names that could traverse the completions dir or inject code when the
-# generated file is sourced. No '/', '\', '..', newline, or shell metachar.
+# generated file is sourced. Allowlist only: [A-Za-z0-9_.-], no '..' traversal.
+# A quote or '=' in a name could break out of the single-quoted alias literal
+# written to alias.zsh, which is sourced on the next shell launch.
 _completer_valid_name() {
-    local n=$1 bad
+    local n=$1
     [[ -n "$n" ]] || return 1
-    case "$n" in *..*) return 1 ;; esac
-    for bad in / '\' ' ' ';' '|' '&' '$' '`' '<' '>' '(' ')' $'\n'; do
-        case "$n" in *"$bad"*) return 1 ;; esac
-    done
+    case "$n" in
+        *[!A-Za-z0-9_.-]*|*'..'*) return 1 ;;
+    esac
     return 0
 }
 
@@ -95,10 +96,13 @@ _completer_link() {
     marker="# >>> completer:$shell:${file:t} >>>"
     grep -qF -- "$marker" "$config" && return 0
     _completer_backup "$config"
+    # Escape single quotes so a quote in the path cannot break out of the
+    # single-quoted literal written into the sourced config.
+    local esc; esc=$(printf '%s' "$file" | sed "s/'/'\\\\''/g")
     case "$shell" in
-        nu|fish) load="source '$file'" ;;
-        xonsh) load="execx(open('$file').read(), 'exec', __xonsh__.ctx)" ;;
-        *) load=". '$file'" ;;
+        nu|fish) load="source '$esc'" ;;
+        xonsh) load="execx(open('$esc').read(), 'exec', __xonsh__.ctx)" ;;
+        *) load=". '$esc'" ;;
     esac
     print -r -- "" "$marker" "$load" "# <<< completer:$shell:${file:t} <<<" "" >> "$config"
     printf '  linked -> %s\n' "$config"
@@ -112,7 +116,7 @@ add-alias() {
     mkdir -p "${file:h}"
     [[ -f "$file" ]] || print -r -- '# alias.zsh - managed by completer' > "$file"
     _completer_backup "$file"
-    grep -vE "^[[:space:]]*alias[[:space:]]+$name=" "$file" > "$file.tmp" || :
+    grep -vF "alias $name=" "$file" > "$file.tmp" || :
     mv "$file.tmp" "$file"
     print -r -- "alias $name='$value'" >> "$file"
     alias "$name=$value"
@@ -125,7 +129,7 @@ remove-alias() {
     local file; file="$(_completer_root)/alias.zsh"
     [[ -f "$file" ]] || return 0
     _completer_backup "$file"
-    grep -vE "^[[:space:]]*alias[[:space:]]+$name=" "$file" > "$file.tmp" || :
+    grep -vF "alias $name=" "$file" > "$file.tmp" || :
     mv "$file.tmp" "$file"
     unalias "$name" 2>/dev/null || true
     printf '  alias %s removed\n' "$name"

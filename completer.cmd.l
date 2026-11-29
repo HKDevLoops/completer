@@ -76,6 +76,12 @@ function M.cmd_unsafe(s)
     return type(s) ~= "string" or s:match('[&|^<>()"%%!\r\n]') ~= nil
 end
 
+-- SECURITY: paths derived from COMPLETER_ROOT reach cmd.exe via os.execute,
+-- so reject cmd.exe metacharacters in them before use.
+function M.safe_path(p)
+    return type(p) == "string" and p ~= "" and p:match('[&|^<>"%%\r\n]') == nil
+end
+
 function M.main_config(shell)
     local cfg = os.getenv("XDG_CONFIG_HOME")
     if not cfg or cfg == "" then cfg = (os.getenv("USERPROFILE") or ".") .. "/.config" end
@@ -146,10 +152,13 @@ function M.link(config, file, shell)
     local marker = string.format(M.MARK_B, shell, M.tail(file))
     if body:find(marker, 1, true) then return end
     M.backup(config)
-    local load = ". '" .. file .. "'"
-    if shell == "nu" or shell == "fish" then load = "source '" .. file .. "'"
-    elseif shell == "xonsh" then load = "execx(open('" .. file .. "').read(), 'exec', __xonsh__.ctx)"
-    elseif shell == "elvish" then load = "eval (slurp < '" .. file .. "')"
+    -- Escape single quotes so a quote in the path cannot break out of the
+    -- single-quoted literal written into the sourced config.
+    local esc = file:gsub("'", "'\\''")
+    local load = ". '" .. esc .. "'"
+    if shell == "nu" or shell == "fish" then load = "source '" .. esc .. "'"
+    elseif shell == "xonsh" then load = "execx(open('" .. esc .. "').read(), 'exec', __xonsh__.ctx)"
+    elseif shell == "elvish" then load = "eval (slurp < '" .. esc .. "')"
     elseif shell == "cmd" or shell == "clink" then load = "dofile([=[" .. file .. "]=])"
     end
     local block = "\n" .. marker .. "\n" .. load .. "\n" ..
@@ -189,6 +198,7 @@ function M.update_carapace()
     if not M.exists("carapace") then print("carapace not found; nothing to update"); return end
     print("Refreshing carapace indexes (native carapace CLI)...")
     local dir = M.root() .. "/completions"
+    if not M.safe_path(dir) then print("  rejected unsafe COMPLETER_ROOT path; nothing done"); return end
     os.execute('mkdir "' .. dir .. '" 2>NUL & mkdir "' .. dir .. '" >NUL 2>&1')
     os.execute("carapace --clear-cache >NUL 2>&1")
     local listed = M.capture("carapace --list") or ""
@@ -210,6 +220,7 @@ end
 function M.zoxide(shells)
     if not M.exists("zoxide") then print("zoxide not found; nothing to do"); return end
     local dir = M.root() .. "/completions"
+    if not M.safe_path(dir) then print("  rejected unsafe COMPLETER_ROOT path; nothing done"); return end
     os.execute('mkdir "' .. dir .. '" >NUL 2>&1')
     for _, shell in ipairs(shells) do
         if not M.safe_name(shell) then
@@ -245,7 +256,7 @@ function M.alias_add(name, value)
     local lines = {}
     local body = M.read(file) or ""
     for line in body:gmatch("[^\r\n]+") do
-        if not line:match("^" .. name .. "=") then lines[#lines + 1] = line end
+        if line:sub(1, #name + 1) ~= name .. "=" then lines[#lines + 1] = line end
     end
     lines[#lines + 1] = name .. "=" .. value
     M.write(file, table.concat(lines, "\r\n") .. "\r\n")
@@ -262,7 +273,7 @@ function M.alias_remove(name)
     if body then
         local lines = {}
         for line in body:gmatch("[^\r\n]+") do
-            if not line:match("^" .. name .. "=") then lines[#lines + 1] = line end
+            if line:sub(1, #name + 1) ~= name .. "=" then lines[#lines + 1] = line end
         end
         M.write(file, table.concat(lines, "\r\n") .. "\r\n")
     end
@@ -273,6 +284,7 @@ end
 function completer(action, ...)
     local args = { ... }
     local dir = M.root() .. "/completions"
+    if not M.safe_path(dir) then print("  rejected unsafe COMPLETER_ROOT path; nothing done"); return end
     os.execute('mkdir "' .. dir .. '" >NUL 2>&1')
 
     if action == "list" then

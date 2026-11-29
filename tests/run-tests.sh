@@ -60,12 +60,26 @@ if command -v pwsh >/dev/null 2>&1; then
       && pass "pwsh parse completer.ps1" || fail "pwsh parse completer.ps1"
 fi
 if command -v nu >/dev/null 2>&1; then
-    XDG_CONFIG_HOME="$ROOT/.nu-test-config" nu --no-config-file -c \
-      "source '$ROOT/completer.nu'" >/dev/null 2>&1 \
+    # Git Bash paths (/d/a/...) are meaningless to the Windows nu binary; convert.
+    if command -v cygpath >/dev/null 2>&1; then
+        NU_ROOT=$(cygpath -w "$ROOT")
+        NU_XDG=$(cygpath -w "$ROOT/.nu-test-config")
+    else
+        NU_ROOT="$ROOT"
+        NU_XDG="$ROOT/.nu-test-config"
+    fi
+    XDG_CONFIG_HOME="$NU_XDG" nu --no-config-file -c \
+      "source '$NU_ROOT/completer.nu'" >/dev/null 2>&1 \
       && pass "nu source completer.nu" || fail "nu source completer.nu"
 fi
 if command -v xonsh >/dev/null 2>&1; then
-    xonsh -c "source '$ROOT/completer.xsh'" >/dev/null 2>&1 \
+    # Same Git Bash path conversion for the Windows xonsh binary.
+    if command -v cygpath >/dev/null 2>&1; then
+        XSH_ROOT=$(cygpath -w "$ROOT")
+    else
+        XSH_ROOT="$ROOT"
+    fi
+    xonsh -c "source '$XSH_ROOT/completer.xsh'" >/dev/null 2>&1 \
       && pass "xonsh source completer.xsh" || fail "xonsh source completer.xsh"
 fi
 

@@ -58,13 +58,17 @@ def _ext(shell):
     }.get(shell.lower(), shell.lower())
 
 
-_BAD_NAME_CHARS = frozenset("/\\ ;|&$`<>()\n\r")
+import re as _re
+
+_NAME_RE = _re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 def _valid_name(name):
-    """Reject names that could traverse the completions dir or inject code."""
+    """Allowlist [A-Za-z0-9_.-] (no '..'): a quote or '=' in a name could break
+    out of the aliases['<name>'] literal written to alias.xsh, which is sourced
+    on the next launch; anything else could traverse the completions dir."""
     s = str(name)
-    return bool(s) and ".." not in s and not (_BAD_NAME_CHARS & set(s))
+    return bool(s) and ".." not in s and _NAME_RE.match(s) is not None
 
 
 def _main_config(shell):
@@ -111,7 +115,7 @@ def _link(config, file, shell):
         return
     if existed:
         _backup(config)
-    fwd = file.replace("\\", "/").replace("'", "''")
+    fwd = file.replace("\\", "/").replace("'", "'\\''")
     if shell.lower() == "xonsh":
         # Native xonsh loading of a generated script in the live session ctx.
         load = "execx(open('%s').read(), 'exec', __xonsh__.ctx)" % fwd

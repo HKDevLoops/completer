@@ -80,8 +80,8 @@ jobs:
         run: bash tests/run-tests.sh
 
   # No GitHub-hosted runner and no official public image that also carries the
-  # Node runtime actions/checkout needs. Kept visible and non-blocking; see
-  # research/folder-layout-RESEARCH.md for the documented limitations.
+  # Node runtime actions/checkout needs. Kept visible and non-blocking: these
+  # are documented best-effort targets, not release blockers.
   exotic:
     name: best-effort (${{ matrix.t }})
     runs-on: ubuntu-latest

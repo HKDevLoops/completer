@@ -1,17 +1,17 @@
 ```
- ██████╗ ██████╗ ███╗   ███╗███████╗████████╗███████╗███╗   ██╗████████╗███████╗
-██╔════╝██╔═══██╗████╗ ████║██╔════╝╚══██╔══╝██╔════╝████╗  ██║╚══██╔══╝██╔════╝
-██║     ██║   ██║██╔████╔██║█████╗     ██║   █████╗  ██╔██╗ ██║   ██║   █████╗
-██║     ██║   ██║██║╚██╔╝██║██╔══╝     ██║   ██╔══╝  ██║╚██╗██║   ██║   ██╔══╝
-╚██████╗╚██████╔╝██║ ╚═╝ ██║███████╗   ██║   ███████╗██║ ╚████║   ██║   ███████╗
- ╚═════╝ ╚═════╝ ╚═╝     ╚═╝╚══════╝   ╚═╝   ╚══════╝╚═╝  ╚═══╝   ╚═╝   ╚══════╝
+ ██████╗ ██████╗ ███╗   ███╗██████╗ ██╗     ███████╗████████╗███████╗██████╗
+██╔════╝██╔═══██╗████╗ ████║██╔══██╗██║     ██╔════╝╚══██╔══╝██╔════╝██╔══██╗
+██║     ██║   ██║██╔████╔██║██████╔╝██║     █████╗     ██║   █████╗  ██████╔╝
+██║     ██║   ██║██║╚██╔╝██║██╔═══╝ ██║     ██╔══╝     ██║   ██╔══╝  ██╔══██╗
+╚██████╗╚██████╔╝██║ ╚═╝ ██║██║     ███████╗███████╗   ██║   ███████╗██║  ██║
+ ╚═════╝ ╚═════╝ ╚═╝     ╚═╝╚═╝     ╚══════╝╚══════╝   ╚═╝   ╚══════╝╚═╝  ╚═╝
 ```
-
 # completer
 
 [![ci](https://github.com/HKDevLoops/completer/actions/workflows/ci.yml/badge.svg)](https://github.com/HKDevLoops/completer/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![shells](https://img.shields.io/badge/shells-15-green.svg)](#supported-shells)
+[![version](https://img.shields.io/badge/version-1.1.0-blue.svg)](VERSION)
 
 > **One small function. Fifteen shells. Zero startup tax.**
 >
@@ -37,20 +37,22 @@ your config — only when you ask it to.
 
 ## The vibe
 
-- 🧠 **Native-only.** Every shell uses its own documented API. No cross-shell hacks,
+- **Native-only.** Every shell uses its own documented API. No cross-shell hacks,
   no `eval` soup, no wrapper executable.
-- ⚡ **Zero startup cost.** Sourcing the file only *defines functions*. No probing,
+- **Zero startup cost.** Sourcing the file only *defines functions*. No probing,
   no `carapace`/`zoxide` calls, no file writes at load. Your shell opens exactly as
   fast as it did before.
-- 🧩 **Modular by design.** Your main config keeps **one guarded source line**.
+- **Modular by design.** Your main config keeps **one guarded source block**.
   Everything else lives in a sibling `completer/` folder next to it.
-- 🛡️ **Re-run safe.** Existing files are backed up to `.bak.<timestamp>`; generated
+- **Re-run safe.** Existing files are backed up to `.bak.<timestamp>`; generated
   blocks are marker-wrapped and replaced, never duplicated. Idempotent or bust.
-- 🔌 **Plugs into carapace & zoxide.** `completer update carapace` refreshes the index
+- **Plugs into carapace & zoxide.** `completer update carapace` refreshes the index
   using carapace's own CLI; `completer zoxide` emits native `cd` init. Next shell
   launch, it just works.
-- 🤖 **Self-aware.** `completer` completes **its own** subcommands, shell names,
-  and aliases. (A completion tool that can't complete itself? What's the point.)
+- **Self-aware.** `completer` completes **its own** subcommands, shell names,
+  and aliases.
+- **Hardened installers.** HTTPS-only fetches, optional SHA-256 verification,
+  private staging, symlink refusal, and quote-escaped generated lines.
 
 ---
 
@@ -67,13 +69,43 @@ your config — only when you ask it to.
 | Nushell | `completer.nu` | Yash | `completer.yash` |
 | Xonsh | `completer.xsh` | **Carapace** | *the engine, not a target* |
 
+### Config file each shell is linked from
+
+| Shell | Main config | Link syntax written by the installer |
+|---|---|---|
+| bash | `~/.bashrc` | `. '<file>'` |
+| zsh | `~/.zshrc` | `. '<file>'` |
+| fish | `~/.config/fish/config.fish` | `source '<file>'` |
+| sh (dash/ash) | `~/.profile` | `. '<file>'` |
+| ksh | `~/.kshrc` | `. '<file>'` |
+| tcsh | `~/.tcshrc` | `source '<file>'` |
+| csh | `~/.cshrc` | `source '<file>'` |
+| ion | `~/.config/ion/initrc` | `source '<file>'` |
+| elvish | `~/.config/elvish/rc.elv` | `eval (slurp < '<file>')` |
+| nu | `~/.config/nushell/config.nu` | `source '<file>'` |
+| xonsh | `~/.config/xonsh/.xonshrc` | `execx(open('<file>').read(), 'exec', __xonsh__.ctx)` |
+| yash | `~/.yashrc` | `. '<file>'` |
+| oil (osh/ysh) | `~/.config/oils/oshrc` | `source '<file>'` |
+| pwsh | PowerShell profile | `. '<file>'` (via `install.ps1`) |
+| cmd (clink) | none — clink auto-loads `completer.cmd.l` from `%LOCALAPPDATA%\clink` | — |
+
 ---
 
 ## Install (30 seconds)
 
-Set the raw base once, then pipe the installer. It detects your OS + config file,
-asks permission, backs up, writes the new function file, and adds **one** guarded
-source line. (Yes, it's polite.)
+Set the raw base once, then pipe the installer. With a terminal it shows an
+**interactive menu of all 15 shells** — you pick the shell(s) your completer
+function should work in (name or menu number); without a terminal it
+auto-detects from `$SHELL`. It then detects your OS + config file, asks
+permission, backs up, writes the new function file into a sibling `completer/`
+folder, and adds **one** guarded source block.
+
+**POSIX-family shells (bash, zsh, fish, sh, ksh, tcsh, csh, ion, elvish, nu, xonsh, yash, oil, cmd):**
+```sh
+export COMPLETER_RAW_BASE=https://raw.githubusercontent.com/HKDevLoops/completer/main
+curl -fsSL "$COMPLETER_RAW_BASE/install.sh" | sh              # interactive menu
+curl -fsSL "$COMPLETER_RAW_BASE/install.sh" | sh -s -- bash    # install bash directly
+```
 
 **PowerShell (7+ / 5.1):**
 ```powershell
@@ -82,13 +114,23 @@ iwr "$env:COMPLETER_RAW_BASE/install.ps1" | iex
 # Windows PowerShell 5.1: irm "$env:COMPLETER_RAW_BASE/install.ps1" | iex
 ```
 
-**bash / zsh / fish / sh:**
+**Local, from the repo root:**
 ```sh
-export COMPLETER_RAW_BASE=https://raw.githubusercontent.com/HKDevLoops/completer/main
-curl -fsSL "$COMPLETER_RAW_BASE/install.sh" | sh -s bash   # or zsh | fish | sh
+sh ./install.sh                 # menu
+sh ./install.sh zsh fish        # specific shells (names or menu numbers 1-15)
+. .\install.ps1                 # PowerShell
+. .\install.ps1 -LinkMode Symlink   # symlink instead of copy
+. .\install.ps1 -NoLink             # install the file only, don't touch the profile
 ```
 
-Prefer local? `sh ./install.sh` or `. .\install.ps1` from the repo root works too.
+**Non-interactive / verified installs:**
+```sh
+COMPLETER_YES=1 sh ./install.sh bash                          # skip the y/N prompt
+COMPLETER_SHA256=<hex-of-completer.bash> sh ./install.sh bash # verify the download
+```
+`COMPLETER_RAW_BASE` must be an `https://` URL (cleartext is refused); curl is
+additionally pinned to `--proto '=https' --tlsv1.2`. With `COMPLETER_SHA256`
+set, the staged download is hash-checked before anything is installed.
 
 ---
 
@@ -109,9 +151,6 @@ completer list                        # show what's been generated
 native spec for shells a tool can't target directly (looking at you, `opencode` on
 `nu`/`xonsh`).
 
-**Link modes:** `Source` (default — one guarded `source` line) or `-LinkMode Symlink`
-(for the symlink-inclined). `-NoLink` generates without touching your config.
-
 ---
 
 ## How it stays out of your way
@@ -119,8 +158,8 @@ native spec for shells a tool can't target directly (looking at you, `opencode` 
 ```
 <config-dir>/<shell config file> ──(one guarded block)──▶ completer/
                                                       │
-                                                      ├─ TAB fix (lazy carapace)
                                                       ├─ sources completer.<ext>
+                                                      ├─ sources alias.<ext>
                                                       └─ self-completion hook
                                                              │
                                                              ▼
@@ -129,7 +168,7 @@ native spec for shells a tool can't target directly (looking at you, `opencode` 
                                        generated on demand, backed up, marker-wrapped
 ```
 
-Nothing runs until you call `completer`. Promise. 🤞
+Nothing runs until you call `completer`.
 
 ---
 
@@ -137,16 +176,19 @@ Nothing runs until you call `completer`. Promise. 🤞
 
 ```
 completer.<ext>          # 14 native function files (15 shell targets)
-install.ps1 / install.sh # simple, curl/iwr-friendly linkers
-alias.<ext>              # per-shell alias stores (append/remove methods)
+install.sh               # POSIX installer: interactive shell menu / args / env gates
+install.ps1              # PowerShell installer: -LinkMode Source|Symlink, -NoLink
+alias.<ext>              # per-shell seed alias stores (append/remove methods)
 tests/run-tests.sh       # structural + native-parser test harness
-.github/workflows/ci.yml # GitHub Actions: ubuntu + windows
-research/                # official-doc studies behind each native API
-agents/                  # role / skill / spec files used to build this
-DIAGNOSIS.md             # why TAB completion was "broken" and how it's fixed
-PLAN.md                  # the build plan
+tests/functional.sh      # invokes the bash functions in an isolated root
+.github/workflows/ci.yml # GitHub Actions: native runners + glibc containers + best-effort exotics
+VERSION                  # current release version
 LICENSE                  # MIT
 ```
+
+No dependencies: the installers use only native shell tools (curl/wget, coreutils,
+sha256sum/shasum/openssl), and the test harness needs only bash + coreutils. Nothing
+to `pip`/`npm`/`cargo` install, no vendored code, no compiled binaries.
 
 ---
 
@@ -158,7 +200,9 @@ bash tests/run-tests.sh
 
 Runs structural checks (files, entrypoints, no compiled binaries) plus native
 parsers for whichever shells are installed (`bash -n`, `sh -n`, PowerShell parser,
-`nu`, `xonsh`). CI runs the same harness on both Ubuntu and Windows. All green. ✅
+`nu`, `xonsh`), and functional tests that invoke the bash completer in an isolated
+`HOME`/`COMPLETER_ROOT`. CI runs the same harness on Ubuntu, macOS, Windows and a
+matrix of Linux containers.
 
 ---
 

@@ -32,11 +32,12 @@ function _completer_ext -a shell
 end
 
 # Reject names that could traverse the completions dir or inject code when the
-# generated file is sourced. No '/', '\', '..', newline, or shell metachar.
+# generated file is sourced. Allowlist only: [A-Za-z0-9_.-], no '..' traversal.
+# A quote or '=' in a name could break out of the single-quoted alias literal
+# written to alias.fish, which is sourced on the next shell launch.
 function _completer_valid_name -a name
-    test -n "$name"; or return 1
-    string match -qr '\.\.' -- "$name"; and return 1
-    string match -qr '[/\\ ;|&$`<>()\n]' -- "$name"; and return 1
+    string match -qr '^[A-Za-z0-9_.-]+$' -- "$name"; or return 1
+    string match -q -- '..' "$name"; and return 1
     return 0
 end
 
@@ -101,11 +102,14 @@ function _completer_link -a config file shell
     set -l marker "# >>> completer:$shell:$name >>>"
     grep -qF -- "$marker" "$config"; and return 0
     _completer_backup "$config"
+    # Escape single quotes (' -> \') so a quote in the path cannot break out
+    # of the single-quoted literal written into the sourced config.
+    set -l esc (string replace -a "'" "\\'" -- $file)
     set -l load
     switch $shell
-        case nu fish; set load "source '$file'"
-        case xonsh; set load "execx(open('$file').read(), 'exec', __xonsh__.ctx)"
-        case '*'; set load ". '$file'"
+        case nu fish; set load "source '$esc'"
+        case xonsh; set load "execx(open('$esc').read(), 'exec', __xonsh__.ctx)"
+        case '*'; set load ". '$esc'"
     end
     printf '\n%s\n%s\n# <<< completer:%s:%s <<<\n' "$marker" "$load" "$shell" "$name" >> $config
     printf '  linked -> %s\n' $config

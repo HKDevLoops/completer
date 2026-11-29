@@ -1,30 +1,50 @@
 # ============================================================================
-# install.ps1 - simple iwr-style linker for the PowerShell completer functions.
-# Usage (remote):  $env:COMPLETER_RAW_BASE='https://<RAW-BASE>'
+# install.ps1 - iwr-style installer/linker for the PowerShell completer.
+# Usage (remote):  $env:COMPLETER_RAW_BASE='https://raw.githubusercontent.com/HKDevLoops/completer/main'
 #                  iwr "$env:COMPLETER_RAW_BASE/install.ps1" | iex
 #                  (irm ... | iex is equivalent on Windows PowerShell 5.1)
-# Usage (local):   . .\install.ps1        (from this folder)
+# Usage (local):   . .\install.ps1                       (guarded source block)
+#                  . .\install.ps1 -LinkMode Symlink     (symlink instead of copy)
+#                  . .\install.ps1 -NoLink               (install file only, no profile edit)
 # Detects OS + main profile, asks permission, backs up old completer.ps1,
-# writes the new one, and adds ONE guarded source line to the main profile.
+# writes the new one into a sibling completer\ folder beside the profile, and
+# adds ONE guarded dot-source block to the main profile.
 #
 # SECURITY (PowerShell equivalent of curl's --proto restriction): piping an
 # unknown remote response straight into iex executes arbitrary code with YOUR
-# privileges. Prefer `irm -Uri <trusted-https-url>` (Invoke-RestMethod) to fetch
-# and inspect the payload first, use only trusted HTTPS URLs, and set
-# $env:COMPLETER_SHA256 to the expected SHA-256 of completer.ps1 so the
-# downloaded file is verified before it is written to disk and later
-# dot-sourced from your profile. Unset it to skip the check. Files written by
-# this installer get a restrictive ACL on Windows where the native APIs allow.
+# privileges. Hardening in this script:
+#   - COMPLETER_RAW_BASE must be an https:// URL; cleartext is refused.
+#   - A remote completer.ps1 is downloaded to a private temp file FIRST and is
+#     only copied into place after the optional SHA-256 check passes; it is
+#     never written into the working folder or the profile unverified.
+#   - Set $env:COMPLETER_SHA256 to the expected SHA-256 of completer.ps1
+#     (any letter case) so the payload is verified before it is written to
+#     disk and later dot-sourced from your profile. Unset it to skip the check.
+#   - Symlink/reparse-point destinations (target file, profile) are refused,
+#     so a pre-planted link cannot redirect writes.
+#   - Prefer `irm -Uri <trusted-https-url>` to fetch and inspect the payload
+#     first; use only trusted HTTPS URLs.
+# Files written by this installer get a restrictive ACL on Windows where the
+# native APIs allow.
 # Native PowerShell APIs only: Invoke-WebRequest, Get-FileHash, Copy-Item,
 # Add-Content, Get-Date, Test-Path, Read-Host, Get-Content, New-Item,
-# Get-Acl, Set-Acl.
+# Get-Acl, Set-Acl, Get-Item.
 # ============================================================================
+[CmdletBinding()]
+param(
+    [ValidateSet('Source', 'Symlink')]
+    [string]$LinkMode = 'Source',
+    [switch]$NoLink
+)
 
 $ErrorActionPreference = 'Stop'
 
 # Raw base used to fetch completer.ps1 when not running from a local folder.
 $RawBase = $env:COMPLETER_RAW_BASE
-if (-not $RawBase) { $RawBase = 'https://<RAW-BASE>' }
+if (-not $RawBase) { $RawBase = 'https://raw.githubusercontent.com/HKDevLoops/completer/main' }
+if ($RawBase -notmatch '^https://') {
+    throw "COMPLETER_RAW_BASE must start with https:// (got '$RawBase'). Refusing a cleartext fetch."
+}
 
 $InstallRoot = $PSScriptRoot
 if (-not $InstallRoot -and $MyInvocation.MyCommand.Path) {
@@ -52,6 +72,19 @@ function Backup-InstallFile {
         $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
         Copy-Item -LiteralPath $Path -Destination "$Path.bak.$stamp" -Force
         Write-Host "  backup -> $Path.bak.$stamp" -ForegroundColor DarkGray
+    }
+}
+
+# Refuse to write through a symlink/junction planted at a destination path.
+function Test-ReparsePoint {
+    param([string]$Path)
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $false }
+    try {
+        $item = Get-Item -LiteralPath $Path -Force
+        if ($item.PSObject.Properties['LinkType'] -and $item.LinkType) { return $true }
+        return (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+    } catch {
+        return $true
     }
 }
 
@@ -85,10 +118,10 @@ function Set-CompleterRestrictiveAcl {
 
 $os = if ($env:OS) { $env:OS } else { [System.Environment]::OSVersion.Platform }
 $main = Get-MainProfile
-# Phase 3 layout: a sibling `completer/` folder beside the main profile holds
-# the function file, the persistent alias store and generated completions.
-$compDir  = Join-Path (Split-Path -Parent $main) 'completer'
-$target   = Join-Path $compDir 'completer.ps1'
+# Sibling `completer\` folder beside the main profile holds the function file,
+# the persistent alias store and generated completions.
+$compDir   = Join-Path (Split-Path -Parent $main) 'completer'
+$target    = Join-Path $compDir 'completer.ps1'
 $aliasFile = Join-Path $compDir 'alias.ps1'
 $markerStart = '# >>> completer:install >>>'
 $markerEnd   = '# <<< completer:install <<<'
@@ -98,53 +131,93 @@ Write-Host "  OS            : $os"
 Write-Host "  PowerShell    : $($PSVersionTable.PSVersion)"
 Write-Host "  Main config   : $main"
 Write-Host "  Function file : $target"
+Write-Host "  Link mode     : $LinkMode$(if ($NoLink) { ' (profile not touched: -NoLink)' })"
 
 $answer = $env:COMPLETER_YES
 if (-not $answer) { $answer = Read-Host 'Add the completer function here and link it? [y/N]' }
 if ($answer -notmatch '^(y|yes|1)$') { Write-Host 'Aborted.' -ForegroundColor Yellow; return }
 
-# Obtain the function file: local folder first, iwr download second.
-$source = Join-Path $InstallRoot 'completer.ps1'
-$downloaded = $false
-if (-not (Test-Path -LiteralPath $source)) {
+# Obtain the function file: local folder first, staged iwr download second.
+$localSource = Join-Path $InstallRoot 'completer.ps1'
+$stage = $null
+$source = $null
+if (Test-Path -LiteralPath $localSource) {
+    $source = $localSource
+} else {
     $url = "$RawBase/completer.ps1"
     Write-Host "  Fetching $url ..." -ForegroundColor DarkGray
-    Invoke-WebRequest -Uri $url -OutFile $source -UseBasicParsing
-    $downloaded = $true
+    # Stage into a private temp file; only a verified payload is ever placed.
+    $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("completer-" + [guid]::NewGuid().ToString('N') + '.ps1')
+    try {
+        Invoke-WebRequest -Uri $url -OutFile $stage -UseBasicParsing
+        $source = $stage
+    } catch {
+        if ($stage -and (Test-Path -LiteralPath $stage)) { Remove-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue }
+        throw "Download failed from '$url': $_"
+    }
 }
-if (-not (Test-Path -LiteralPath $source)) {
+if (-not $source -or -not (Test-Path -LiteralPath $source)) {
     throw "Cannot locate completer.ps1 (looked in '$InstallRoot' and '$RawBase')."
 }
 
-# Optional integrity gate: verify the downloaded function file before it is
-# written to its final location and later dot-sourced from the profile.
-$expectedHash = $env:COMPLETER_SHA256
-if ($expectedHash) {
-    $actualHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
-    if ($actualHash -ne $expectedHash.Trim()) {
-        throw "SHA256 mismatch for completer.ps1: expected '$expectedHash', got '$actualHash'. Set the correct `$env:COMPLETER_SHA256 or unset it to skip verification."
+try {
+    # Optional integrity gate: verify the payload BEFORE it is written to its
+    # final location and later dot-sourced from the profile. Get-FileHash
+    # returns uppercase hex, so compare case-insensitively.
+    $expectedHash = $env:COMPLETER_SHA256
+    if ($expectedHash) {
+        $actualHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+        if ($actualHash -cne $expectedHash.Trim().ToUpperInvariant()) {
+            throw "SHA256 mismatch for completer.ps1: expected '$($expectedHash.Trim())', got '$actualHash'. Set the correct `$env:COMPLETER_SHA256 or unset it to skip verification."
+        }
+        Write-Host "  SHA256 verified: $actualHash" -ForegroundColor Green
     }
-    Write-Host "  SHA256 verified: $actualHash" -ForegroundColor Green
+
+    # Refuse symlinked destinations before writing anything.
+    if ((Test-ReparsePoint -Path $target)) {
+        throw "Refusing to install: '$target' is a symlink/reparse point. Remove it and re-run."
+    }
+    if (-not $NoLink -and (Test-ReparsePoint -Path $main)) {
+        throw "Refusing to edit profile: '$main' is a symlink/reparse point. Remove it and re-run."
+    }
+
+    # Create the sibling folder, private completions store and seed alias file
+    # before writing anything into them.
+    if (-not (Test-Path -LiteralPath $compDir)) {
+        New-Item -ItemType Directory -Path $compDir -Force | Out-Null
+    }
+    New-Item -ItemType Directory -Path (Join-Path $compDir 'completions') -Force | Out-Null
+    $seedAlias = Join-Path $InstallRoot 'alias.ps1'
+    if (-not (Test-Path -LiteralPath $aliasFile) -and (Test-Path -LiteralPath $seedAlias)) {
+        Copy-Item -LiteralPath $seedAlias -Destination $aliasFile -Force
+    }
+    Set-CompleterRestrictiveAcl -Path $compDir
+
+    # Back up + place the function file (copy, or symlink in -LinkMode Symlink).
+    Backup-InstallFile -Path $target
+    if ($LinkMode -eq 'Symlink' -and $stage -eq $null) {
+        try {
+            New-Item -ItemType SymbolicLink -Path $target -Target $source -Force | Out-Null
+            Write-Host "  symlinked -> $target => $source" -ForegroundColor Green
+        } catch {
+            Write-Warning "Symlink creation failed ($_); falling back to copy."
+            Copy-Item -LiteralPath $source -Destination $target -Force
+        }
+    } else {
+        Copy-Item -LiteralPath $source -Destination $target -Force
+    }
+    Set-CompleterRestrictiveAcl -Path $target
+    Write-Host "  wrote -> $target" -ForegroundColor Green
+} finally {
+    if ($stage -and (Test-Path -LiteralPath $stage)) {
+        Remove-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue
+    }
 }
 
-# Phase 3: create the sibling folder, private completions store and seed alias
-# file before writing anything into them.
-if (-not (Test-Path -LiteralPath $compDir)) {
-    New-Item -ItemType Directory -Path $compDir -Force | Out-Null
+if ($NoLink) {
+    Write-Host 'Done (-NoLink): completer.ps1 installed; no profile block added.' -ForegroundColor Cyan
+    return
 }
-New-Item -ItemType Directory -Path (Join-Path $compDir 'completions') -Force | Out-Null
-$seedAlias = Join-Path $InstallRoot 'alias.ps1'
-if (-not (Test-Path -LiteralPath $aliasFile) -and (Test-Path -LiteralPath $seedAlias)) {
-    Copy-Item -LiteralPath $seedAlias -Destination $aliasFile -Force
-}
-Set-CompleterRestrictiveAcl -Path $compDir
-
-# Back up + write the function file.
-Backup-InstallFile -Path $target
-Copy-Item -LiteralPath $source -Destination $target -Force
-Set-CompleterRestrictiveAcl -Path $target
-if ($downloaded) { Set-CompleterRestrictiveAcl -Path $source }
-Write-Host "  wrote -> $target" -ForegroundColor Green
 
 # Ensure the main profile exists before appending.
 $mainDir = Split-Path -Parent $main
@@ -155,7 +228,7 @@ if (-not (Test-Path -LiteralPath $main)) {
     New-Item -ItemType File -Path $main -Force | Out-Null
 }
 
-# Add ONE guarded source block: export the root, load functions and the
+# Add ONE guarded source block: set the root, load functions and the
 # persistent alias store so `completer alias add` survives a restart.
 $content = Get-Content -LiteralPath $main -Raw
 if (-not $content) { $content = '' }
